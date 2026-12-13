@@ -1,4 +1,4 @@
-"""Regression tests for storage failure, migrations and identity boundaries."""
+"""Regression tests for storage failure, persistence and identity boundaries."""
 
 import asyncio
 import importlib
@@ -146,10 +146,14 @@ class StoreTests(unittest.IsolatedAsyncioTestCase):
         return store
 
     async def test_failed_load_cannot_replace_existing_data(self):
-        self.kv[storage.LEGACY_KV_KEY] = {
+        self.kv[storage.KV_KEY] = {
             "version": 1,
             "users": {
-                "aiocqhttp:old": {"nickname": "Existing", "groups": ["888"], "cards": {"888": ""}}
+                "aiocqhttp:existing": {
+                    "nickname": "Existing",
+                    "groups": {"888": 100},
+                    "cards": {"888": ""},
+                }
             },
         }
         original = deepcopy(self.kv)
@@ -162,11 +166,10 @@ class StoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.kv, original)
         self.fail_read = False
         await store.load()
-        self.assertIsNotNone(store.get("aiocqhttp", "old"))
+        self.assertIsNotNone(store.get("aiocqhttp", "existing"))
 
-    async def test_malformed_v2_does_not_fall_back_or_overwrite(self):
+    async def test_unsupported_schema_does_not_overwrite_data(self):
         self.kv[storage.KV_KEY] = {"version": 77, "users": {}}
-        self.kv[storage.LEGACY_KV_KEY] = {"version": 1, "users": {}}
         original = deepcopy(self.kv)
         store = self.make_store()
         with self.assertRaises(ValueError):
@@ -175,50 +178,45 @@ class StoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.kv, original)
 
     async def test_invalid_snapshot_shape_is_rejected(self):
-        for value in ({}, [], {"version": 2, "users": {"x": []}}):
+        for value in ({}, [], {"version": 1, "users": {"x": []}}):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 storage.decode(value)
 
-    async def test_v1_migration_keeps_fields_and_original_key(self):
-        original = {
-            "version": 1,
-            "users": {
-                "aiocqhttp:10001": {
-                    "platform": "aiocqhttp",
-                    "nickname": "Legacy",
-                    "first_seen": 10,
-                    "last_seen": 20,
-                    "seen": 7,
-                    "cards": {"888": "", "999": "Other"},
-                    "groups": ["888", "999", "777"],
-                }
-            },
-        }
-        self.kv[storage.LEGACY_KV_KEY] = deepcopy(original)
-        store = self.make_store()
-        await store.load()
-        member = store.get("aiocqhttp", "10001")
-        self.assertTrue(store.migrated)
-        self.assertEqual((member.first_seen, member.last_seen, member.seen), (10, 20, 7))
-        self.assertEqual(member.nickname_source, "legacy")
-        self.assertEqual(member.cards["888"], "")
-        self.assertIn("777", member.groups)
-        await store.flush()
-        self.assertEqual(self.kv[storage.LEGACY_KV_KEY], original)
-        self.assertEqual(self.kv[storage.KV_KEY]["version"], 2)
-
-    async def test_deleted_profile_does_not_resurrect_from_v1(self):
-        self.kv[storage.LEGACY_KV_KEY] = {
-            "version": 1,
-            "users": {"aiocqhttp:10001": {"nickname": "Old", "groups": [], "cards": {}}},
-        }
+    async def test_snapshot_round_trip_preserves_all_fields(self):
         first = self.make_store()
+        await first.remember(observation(card="", observed_at=100))
+        await first.remember(observation(group_id="999", card="Other", observed_at=200))
+        original = first.get("aiocqhttp", "10001").to_dict()
+        await first.flush()
+        second = self.make_store()
+        await second.load()
+        self.assertEqual(second.get("aiocqhttp", "10001").to_dict(), original)
+        self.assertEqual(self.kv[storage.KV_KEY]["version"], 1)
+        self.assertEqual(set(self.kv), {storage.KV_KEY})
+        self.assertFalse(second.dirty)
+
+    async def test_first_load_reads_only_current_storage_key(self):
+        requested = []
+
+        async def getter(key, default):
+            requested.append(key)
+            return default
+
+        store = self.make_store(getter=getter)
+        await store.load()
+        self.assertEqual(requested, [storage.KV_KEY])
+        self.assertEqual(store.stats()["users"], 0)
+        self.assertFalse(store.dirty)
+
+    async def test_deleted_profile_stays_deleted_after_reload(self):
+        first = self.make_store()
+        await first.remember(observation())
         self.assertTrue(await first.forget("aiocqhttp", "10001"))
         await first.flush()
         second = self.make_store()
         await second.load()
         self.assertIsNone(second.get("aiocqhttp", "10001"))
-        self.assertFalse(second.migrated)
+        self.assertFalse(second.dirty)
 
     async def test_nickname_source_and_out_of_order_updates(self):
         store = self.make_store()

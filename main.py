@@ -48,7 +48,7 @@ class UserMemoryPlugin(Star):
 
     async def initialize(self) -> None:
         """Defer database access until the first actual operation."""
-        self.logger.info("User memory v2 initialized; mode=%s", self.settings.record_mode)
+        self.logger.info("Nickname memory initialized; mode=%s", self.settings.record_mode)
 
     async def _kv_get(self, key: str, default: Any) -> Any:
         return await self.get_kv_data(key, default)
@@ -283,13 +283,13 @@ class UserMemoryPlugin(Star):
             )
             reply = "\n".join(
                 [
-                    "昵称记忆 · v2.0.0",
+                    "昵称记忆 · v1.0.0",
                     f"记录：{'开启' if self.settings.enabled else '关闭'} / {self.settings.record_mode}",
                     f"注入：{'开启' if self.settings.inject_enabled else '关闭'} / {self.settings.inject_scope}",
                     f"档案：{stats['users']} / {self.settings.max_users}；群：{stats['groups']}；本群：{here}",
                     f"待保存：{'是' if self.store.dirty else '否'}；保存间隔：{self.settings.save_interval_seconds:g} 秒",
                     f"最近写入错误：{self.store.last_error or '无'}",
-                    f"存储键：{KV_KEY}；旧档案迁移：{'本次已读取旧版' if self.store.migrated else '无需迁移'}",
+                    f"存储键：{KV_KEY}",
                     f"会话白名单：{'开启' if self.settings.whitelist_enabled else '关闭'}",
                 ]
             )

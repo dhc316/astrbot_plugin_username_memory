@@ -2,6 +2,8 @@
 
 ![Logo](logo.png)
 
+版本：**v1.0.0**。
+
 让 AstrBot 按 **平台与用户 ID** 识别人，并记住昵称和不同群里的名片。默认只记录与机器人发生模型交流的用户，也可以观察普通群消息。
 
 适用：**AstrBot 4.29.4 及以上、5.0 以下**。已针对 4.29.4 核对接口。无额外第三方依赖。
@@ -24,15 +26,15 @@
 | `/whoami` | `/我是谁` | 所有人 | 查看当前平台中自己的已存档案 |
 | `/wholist` | `/昵称名单` | AstrBot 管理员 | 查看当前平台、当前群的成员，最多列 30 人 |
 | `/whoforget <用户ID>` | `/删除记忆` | AstrBot 管理员 | 删除当前平台中指定用户的完整档案 |
-| `/whostatus` | `/昵称状态` | AstrBot 管理员 | 查看统计、迁移、待保存和写入错误状态 |
+| `/whostatus` | `/昵称状态` | AstrBot 管理员 | 查看统计、待保存和写入错误状态 |
 
 指令不建立新的档案，也不增加交流次数。删除是移除已有记录；该用户后续再次交流时会重新建立档案，不是永久拉黑。
 
 管理员身份以 AstrBot 权限设置为准。实际唤醒前缀按实例配置确定。
 
-## 安装与更新
+## 安装
 
-将整个 `astrbot_plugin_user_memory` 文件夹放到 AstrBot 的 `data/plugins/`，在 WebUI 加载或重载。
+将整个 `astrbot_plugin_username_memory` 文件夹放到 AstrBot 的 `data/plugins/`，在 WebUI 加载插件。
 
 也可在 WebUI 通过仓库地址安装：
 
@@ -43,27 +45,16 @@ https://github.com/dhc316/astrbot_plugin_username_memory
 使用 Git 时，进入 AstrBot 的 `data/plugins/` 目录后执行：
 
 ```powershell
-git clone https://github.com/dhc316/astrbot_plugin_username_memory.git astrbot_plugin_user_memory
+git clone https://github.com/dhc316/astrbot_plugin_username_memory.git
 ```
 
-仓库名为 `astrbot_plugin_username_memory`，插件内部标识保留为 `astrbot_plugin_user_memory`，用于沿用已有配置和 KV 档案。
+## 数据存储
 
-更新时保留 `metadata.yaml` 的插件名称和作者，覆盖插件代码后重载。不要把旧版代码备份放在插件内部；备份应放在 `data/plugins/` 之外。
-
-### 从 v1 升级
-
-- 首次读取时优先使用 `user_memory.v2`；该键不存在才读取 `user_memory.v1`。
-- 将 v1 的昵称、各群名片、群归属、首次和最近时间、交流次数转换为新版结构。
-- 新数据写到 `user_memory.v2`，**不删除或修改 v1 键**，便于人工回退核对。
-- 如果存在格式损坏或不受支持的存储版本，停止本次记录和写入，并在日志中说明；不会用空档案覆盖旧数据。
-- v2 已建立后，不会反复合并旧键，因此删除的档案不会从旧键重新恢复。
-- 旧键中的昵称来源无法补推，迁移后先视为已有资料；后续收到真实昵称或 API 结果时更新。
-
-保存使用 AstrBot 提供的插件 KV API。物理数据库位置由宿主决定，不要按固定的 `kv_storage.db` 路径手动清理。
+档案通过 AstrBot 的插件 KV API 保存，存储键为 `username_memory.v1`。首次使用时从空档案开始；读取失败时停止本次记录，避免覆盖已保存的数据。物理数据库位置由宿主决定。
 
 ## 配置
 
-保留了旧版所有配置键，原配置可继续使用。更改后重载插件生效。
+在 WebUI 的插件配置中调整以下选项，更改后重载插件生效。
 
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -106,14 +97,14 @@ python -B -m unittest discover -s tests -v
 python -B tests/verify_astrbot.py
 ```
 
-该脚本自行建立临时数据根目录，验证真实 KV、旧档案迁移、请求组装、历史过滤、命令参数及权限，不读取正式机器人配置。
+该脚本自行建立临时数据根目录，验证真实 KV 读写、请求组装、历史过滤、命令参数及权限，不读取正式机器人配置。
 
 ```text
 main.py             AstrBot 事件、命令与 API 补充
 core/settings.py    配置验证
 core/identity.py    身份与名字来源提取
-core/store.py       档案、迁移、延迟保存与顺序写入
+core/store.py       档案、延迟保存与顺序写入
 core/prompt.py      有界、稳定的身份提示
-tests/              持久化、隔离、迁移、并发及入口回归测试
+tests/              持久化、隔离、并发及入口回归测试
 docs/logo.md        新 Logo 的设计方向与生成提示
 ```

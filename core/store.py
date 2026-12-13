@@ -12,12 +12,12 @@ from typing import Any
 
 from .identity import Observation
 
-KV_KEY = "user_memory.v2"
-LEGACY_KV_KEY = "user_memory.v1"
+KV_KEY = "username_memory.v1"
+SCHEMA_VERSION = 1
 Getter = Callable[[str, Any], Awaitable[Any]]
 Putter = Callable[[str, Any], Awaitable[None]]
 logger = logging.getLogger(__name__)
-SOURCE_RANK = {"fallback": 0, "legacy": 1, "raw": 2, "api": 2}
+SOURCE_RANK = {"fallback": 0, "raw": 1, "api": 1}
 
 
 def storage_key(platform: str, user_id: str) -> str:
@@ -62,12 +62,11 @@ class Member:
         }
 
 
-def decode(payload: Any, *, legacy: bool = False) -> dict[str, Member]:
+def decode(payload: Any) -> dict[str, Member]:
     """Reject unreadable snapshots rather than replacing them with empty state."""
-    expected = 1 if legacy else 2
     if not isinstance(payload, Mapping) or not isinstance(payload.get("users"), Mapping):
         raise ValueError("User memory snapshot is not a valid object")
-    if payload.get("version", expected) != expected:
+    if payload.get("version") != SCHEMA_VERSION:
         raise ValueError("Unsupported user memory snapshot version")
     users: dict[str, Member] = {}
     for key, raw in payload["users"].items():
@@ -88,8 +87,6 @@ def decode(payload: Any, *, legacy: bool = False) -> dict[str, Member]:
         raw_groups = raw.get("groups", {})
         if isinstance(raw_groups, Mapping):
             groups = {str(g): _number(t, last_seen) for g, t in raw_groups.items()}
-        elif legacy and isinstance(raw_groups, (list, tuple)):
-            groups = {str(g): last_seen for g in raw_groups if str(g)}
         else:
             raise ValueError("User memory profile has invalid group membership")
         for group in cards:
@@ -97,8 +94,8 @@ def decode(payload: Any, *, legacy: bool = False) -> dict[str, Member]:
         raw_card_times = raw.get("card_updated", {})
         if not isinstance(raw_card_times, Mapping):
             raise ValueError("User memory profile has invalid card timestamps")
-        source = str(raw.get("nickname_source", "legacy" if legacy else "fallback"))
-        source = source if source in SOURCE_RANK else "legacy"
+        source = str(raw.get("nickname_source", "fallback"))
+        source = source if source in SOURCE_RANK else "fallback"
         member = Member(
             platform=platform,
             user_id=user_id,
@@ -137,7 +134,6 @@ class UserMemoryStore:
         self._saved_revision = 0
         self._last_save = 0.0
         self._writer: asyncio.Task[None] | None = None
-        self.migrated = False
         self.last_error: str | None = None
 
     @property
@@ -156,16 +152,11 @@ class UserMemoryStore:
                 return
             # A read exception leaves the store unloaded, so no writes can follow.
             payload = await self._getter(KV_KEY, None)
-            migrated = False
-            if payload is None:
-                payload = await self._getter(LEGACY_KV_KEY, None)
-                migrated = payload is not None
-            users = {} if payload is None else decode(payload, legacy=migrated)
+            users = {} if payload is None else decode(payload)
             self._users = users
             self._loaded = True
-            self.migrated = migrated
             trimmed = self._evict()
-            if migrated or trimmed:
+            if trimmed:
                 self._changed()
 
     def _changed(self) -> None:
@@ -195,7 +186,7 @@ class UserMemoryStore:
                     return False
                 revision = self._revision
                 payload = {
-                    "version": 2,
+                    "version": SCHEMA_VERSION,
                     "users": {key: member.to_dict() for key, member in self._users.items()},
                 }
             try:

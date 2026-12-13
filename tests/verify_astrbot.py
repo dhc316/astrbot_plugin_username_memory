@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-os.environ["ASTRBOT_ROOT"] = tempfile.mkdtemp(prefix="user-memory-v2-sdk-")
+os.environ["ASTRBOT_ROOT"] = tempfile.mkdtemp(prefix="nickname-memory-sdk-")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 
@@ -29,9 +29,9 @@ async def verify():
     module = importlib.import_module(f"{ROOT.name}.main")
     cls = module.UserMemoryPlugin
     # These attributes are normally injected by PluginManager before construction.
-    cls.name = "astrbot_plugin_user_memory"
+    cls.name = "astrbot_plugin_username_memory"
     cls.author = "dhc316"
-    cls.plugin_id = "dhc316/astrbot_plugin_user_memory"
+    cls.plugin_id = "dhc316/astrbot_plugin_username_memory"
     await db_helper.initialize()
     plugin = cls(SimpleNamespace(), {})
 
@@ -50,23 +50,7 @@ async def verify():
         return evt
 
     try:
-        await plugin.put_kv_data(
-            "user_memory.v1",
-            {
-                "version": 1,
-                "users": {
-                    "aiocqhttp:10001": {
-                        "platform": "aiocqhttp",
-                        "nickname": "Legacy",
-                        "seen": 7,
-                        "first_seen": 10,
-                        "last_seen": 20,
-                        "cards": {"888": "Old"},
-                        "groups": ["888"],
-                    }
-                },
-            },
-        )
+        assert await plugin.get_kv_data("username_memory.v1", None) is None
         req = ProviderRequest(prompt="hello", system_prompt="SYSTEM", contexts=[])
         evt = event()
         await plugin.on_llm_request(evt, req)
@@ -79,12 +63,15 @@ async def verify():
         assert assembled["content"][1]["text"].startswith(module.PROFILE_MARKER)
         persisted = dump_messages_with_checkpoints([Message.model_validate(assembled)])
         assert module.PROFILE_MARKER not in json.dumps(persisted)
-        assert plugin.store.get("aiocqhttp", "10001").seen == 8
+        assert plugin.store.get("aiocqhttp", "10001").seen == 1
         await plugin.store.flush()
-        assert (await plugin.get_kv_data("user_memory.v2", None))["version"] == 2
-        assert (await plugin.get_kv_data("user_memory.v1", None))["users"]["aiocqhttp:10001"][
-            "seen"
-        ] == 7
+        assert (await plugin.get_kv_data("username_memory.v1", None))["version"] == 1
+        reopened = cls(SimpleNamespace(), {})
+        try:
+            await reopened.store.load()
+            assert reopened.store.get("aiocqhttp", "10001").nickname == "Real"
+        finally:
+            await reopened.terminate()
 
         handlers = star_handlers_registry.get_handlers_by_module_name(module.__name__)
         commands = {
@@ -111,9 +98,9 @@ async def verify():
                 {
                     "astrbot": astrbot.__version__,
                     "checks": [
-                        "real_kv_v1_migration",
-                        "real_kv_v2_write",
-                        "legacy_unchanged",
+                        "real_kv_initial_write",
+                        "real_kv_reload",
+                        "initial_schema_version",
                         "temporary_part_order",
                         "profile_excluded_from_saved_history",
                         "four_commands_registered",

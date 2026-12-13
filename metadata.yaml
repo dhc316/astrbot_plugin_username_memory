@@ -1,12 +1,12 @@
-name: astrbot_plugin_user_memory
+name: astrbot_plugin_username_memory
 display_name: 昵称记忆
 short_desc: 按平台与用户 ID 识别人，分开记住昵称和群名片，为本轮模型请求提供临时身份资料。
 desc: |
   保存用户昵称、各群名片、出现时间和交流次数。
   支持仅记录模型交流或观察普通群消息；成员名单按平台和群隔离。
   通过临时文本段追加身份资料，不修改系统提示词和历史消息。
-  提供查询、名单、删除、状态命令，兼容读取 v1 档案。
-version: v2.0.0
+  提供查询、名单、删除和状态命令。
+version: v1.0.0
 author: dhc316
 repo: https://github.com/dhc316/astrbot_plugin_username_memory
 astrbot_version: ">=4.29.4,<5"
