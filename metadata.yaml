@@ -2,7 +2,7 @@ name: astrbot_plugin_username_memory
 display_name: 昵称记忆
 short_desc: 按平台与用户 ID 识别人，分开记住昵称和群名片，为本轮模型请求提供临时身份资料。
 desc: |
-  本插件简单地实现了：通过在提示词注入用户昵称与id，避免bot出现称呼错误，适合群聊场景。如使用群名片称呼用户，而群友的群名片通常会很奇怪……
+  本插件简单地实现了：通过在提示词注入用户昵称与id，适合群聊场景，避免bot出现称呼错误，如：使用群名片称呼用户，而群友的群名片通常会很奇怪……
 version: v1.0.0
 author: dhc316
 repo: https://github.com/dhc316/astrbot_plugin_username_memory
