@@ -1,7 +1,6 @@
 """Versioned identity storage with ordered writes and bounded delayed saving."""
 
 import asyncio
-import logging
 import math
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -10,13 +9,14 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from astrbot.api import logger
+
 from .identity import Observation
 
 KV_KEY = "username_memory.v1"
 SCHEMA_VERSION = 1
 Getter = Callable[[str, Any], Awaitable[Any]]
 Putter = Callable[[str, Any], Awaitable[None]]
-logger = logging.getLogger(__name__)
 SOURCE_RANK = {"fallback": 0, "raw": 1, "api": 1}
 
 

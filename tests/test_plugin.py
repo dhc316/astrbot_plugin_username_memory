@@ -55,6 +55,7 @@ modules = {
     )
 }
 modules["astrbot.api"].AstrBotConfig = dict
+modules["astrbot.api"].logger = logging.getLogger("user-memory-tests")
 modules["astrbot.api.event"].AstrMessageEvent = object
 modules["astrbot.api.event"].filter = types.SimpleNamespace(
     command=decorator,
@@ -220,7 +221,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plugin.store.stats()["users"], 0)
         self.assertIn("还没有记录", await response(plugin.wholist(Event())))
         self.assertIn("用法", await response(plugin.whoforget(Event())))
-        self.assertIn("v1.0.0", await response(plugin.whostatus(Event())))
+        self.assertIn("v1.0.1", await response(plugin.whostatus(Event())))
 
     async def test_deletion_is_scoped_to_platform(self):
         plugin = self.plugin()

@@ -3,7 +3,9 @@
 import asyncio
 import importlib
 import json
+import logging
 import sys
+import types
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -12,7 +14,21 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 identity = importlib.import_module(f"{ROOT.name}.core.identity")
-storage = importlib.import_module(f"{ROOT.name}.core.store")
+_astrbot = types.ModuleType("astrbot")
+_api = types.ModuleType("astrbot.api")
+_api.logger = logging.getLogger("user-memory-storage-tests")
+_astrbot.api = _api
+_host_modules = {"astrbot": _astrbot, "astrbot.api": _api}
+_previous_host_modules = {name: sys.modules.get(name) for name in _host_modules}
+sys.modules.update(_host_modules)
+try:
+    storage = importlib.import_module(f"{ROOT.name}.core.store")
+finally:
+    for _name, _previous in _previous_host_modules.items():
+        if _previous is None:
+            sys.modules.pop(_name, None)
+        else:
+            sys.modules[_name] = _previous
 prompt = importlib.import_module(f"{ROOT.name}.core.prompt")
 Settings = importlib.import_module(f"{ROOT.name}.core.settings").Settings
 

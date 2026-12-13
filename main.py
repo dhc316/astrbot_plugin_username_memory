@@ -283,7 +283,7 @@ class UserMemoryPlugin(Star):
             )
             reply = "\n".join(
                 [
-                    "昵称记忆 · v1.0.0",
+                    "昵称记忆 · v1.0.1",
                     f"记录：{'开启' if self.settings.enabled else '关闭'} / {self.settings.record_mode}",
                     f"注入：{'开启' if self.settings.inject_enabled else '关闭'} / {self.settings.inject_scope}",
                     f"档案：{stats['users']} / {self.settings.max_users}；群：{stats['groups']}；本群：{here}",

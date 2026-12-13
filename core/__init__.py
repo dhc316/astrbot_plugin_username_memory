@@ -1,1 +1,1 @@
-"""Framework-independent identity memory components."""
+"""Identity memory components for the AstrBot plugin."""

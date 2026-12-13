@@ -89,7 +89,7 @@ git clone https://github.com/dhc316/astrbot_plugin_username_memory.git
 python -B -m unittest discover -s tests -v
 ```
 
-核心模块不依赖 AstrBot，可用标准库运行测试。集成验证另外使用真实的 4.29.4 `ProviderRequest`、`TextPart`、指令过滤器和插件加载流程，在独立数据目录进行，不接入真实机器人或付费模型。
+单元测试使用最小宿主替身，可用标准库运行。集成验证另外使用真实的 4.29.4 `ProviderRequest`、`TextPart`、指令过滤器和插件加载流程，在独立数据目录进行，不接入真实机器人或付费模型。
 
 使用已安装 AstrBot 的 Python 解释器，也可在插件根目录运行：
 
