@@ -1,0 +1,16 @@
+{
+  "enabled": {"description": "启用自动记录与身份注入", "type": "bool", "default": true, "hint": "关闭后停止自动记录和注入。查询、删除与状态命令仍可使用。"},
+  "record_mode": {"description": "记录范围", "type": "string", "default": "llm_only", "options": ["llm_only", "all_group"], "hint": "llm_only 只记触发模型请求的用户；all_group 额外记录普通群消息，指令和机器人自身消息除外。"},
+  "max_users": {"description": "最多保存用户数", "type": "int", "default": 2000, "hint": "范围 10～100000。超过上限按最近出现时间淘汰，修改上限后重载生效。"},
+  "inject_enabled": {"description": "向本轮模型请求附加身份档案", "type": "bool", "default": true, "hint": "关闭后继续记录，但不附加档案。档案通过临时文本段加入用户消息，不修改系统提示词或历史。"},
+  "inject_scope": {"description": "附加档案范围", "type": "string", "default": "speaker_and_group", "options": ["speaker_only", "speaker_and_group"]},
+  "max_inject_members": {"description": "最多附带其他群成员数", "type": "int", "default": 8, "hint": "范围 0～50。只选择当前平台、当前群的成员，按本群活跃度选取。"},
+  "include_hint": {"description": "附带身份识别规则", "type": "bool", "default": true},
+  "prefer_nickname": {"description": "优先展示昵称", "type": "bool", "default": true, "hint": "关闭后优先展示群名片；身份判断仍以平台与用户 ID 为准。"},
+  "refresh_via_api": {"description": "使用 OneBot 接口补充资料", "type": "bool", "default": false, "hint": "仅用于 aiocqhttp。原始消息资料缺失时按 TTL 调用 get_group_member_info；单次最多等待 3 秒，失败也受 TTL 限制。"},
+  "api_refresh_ttl_hours": {"description": "资料补充最短间隔（小时）", "type": "float", "default": 24, "hint": "范围 1～720，按平台、群和用户分别节流。"},
+  "save_interval_seconds": {"description": "连续写入最短间隔（秒）", "type": "float", "default": 30, "hint": "范围 5～3600。首次写入立即排队，后续脏数据由定时任务保存，群聊安静后也会落盘。写入失败会自动重试；卸载时尝试立即保存。"},
+  "whitelist_enabled": {"description": "仅自动处理白名单会话", "type": "bool", "default": false},
+  "chat_whitelist": {"description": "会话来源白名单", "type": "list", "default": [], "hint": "填入 /sid 返回的完整会话来源，包含真实平台实例标识。开启白名单但列表为空时，不自动记录或注入任何会话。"},
+  "debug_log": {"description": "记录身份注入诊断信息", "type": "bool", "default": false, "hint": "仅记录候选成员数量，不输出完整档案、昵称和原始消息。"}
+}

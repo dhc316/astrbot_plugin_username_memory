@@ -1,0 +1,1 @@
+# No additional dependencies. Python standard library and AstrBot >= 4.29.4 only.
