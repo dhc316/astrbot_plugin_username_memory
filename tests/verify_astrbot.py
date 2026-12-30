@@ -1,15 +1,19 @@
 """Run with AstrBot's Python interpreter; all database writes use a new temp root."""
 
 import asyncio
+import atexit
 import importlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-os.environ["ASTRBOT_ROOT"] = tempfile.mkdtemp(prefix="nickname-memory-sdk-")
+TEMP_ROOT = tempfile.mkdtemp(prefix="nickname-memory-sdk-")
+atexit.register(shutil.rmtree, TEMP_ROOT, ignore_errors=True)
+os.environ["ASTRBOT_ROOT"] = TEMP_ROOT
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 
@@ -148,6 +152,7 @@ async def verify():
         engine = getattr(db_helper, "engine", None)
         if engine is not None and callable(getattr(engine, "dispose", None)):
             await engine.dispose()
+        shutil.rmtree(TEMP_ROOT, ignore_errors=True)
 
 
 if __name__ == "__main__":
