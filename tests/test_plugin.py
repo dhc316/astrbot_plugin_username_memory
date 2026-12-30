@@ -1,8 +1,10 @@
 """Entry-point regressions with a minimal facade; SDK checks run separately."""
 
 import importlib
+import json
 import logging
 import sys
+import tempfile
 import types
 import unittest
 from copy import deepcopy
@@ -221,7 +223,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plugin.store.stats()["users"], 0)
         self.assertIn("还没有记录", await response(plugin.wholist(Event())))
         self.assertIn("用法", await response(plugin.whoforget(Event())))
-        self.assertIn("v1.0.1", await response(plugin.whostatus(Event())))
+        self.assertIn("v1.0.2", await response(plugin.whostatus(Event())))
 
     async def test_deletion_is_scoped_to_platform(self):
         plugin = self.plugin()
@@ -260,6 +262,127 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         second = self.plugin(context=context)
         await second.store.load()
         self.assertEqual(second.store.get("aiocqhttp", "10001").seen, 1)
+
+    async def test_optional_config_and_missing_star_logger_fallback(self):
+        context = types.SimpleNamespace(kv={}, fail_read=False)
+        with patch.object(FakeStar, "__init__", lambda self, ctx: setattr(self, "context", ctx)):
+            plugin = main.UserMemoryPlugin(context)
+            plugin.store._interval = 0.02
+            self.addAsyncCleanup(plugin.terminate)
+            self.assertIs(plugin.logger, main.astrbot_logger)
+            await plugin.initialize()
+
+    async def test_legacy_one_arg_get_extra_works(self):
+        class LegacyEvent(Event):
+            def get_extra(self, key=None):
+                return self.extras.get(key)
+
+        plugin = self.plugin({"record_mode": "all_group"})
+        await plugin.on_group_message(LegacyEvent(command=True))
+        self.assertFalse(plugin.store.loaded)
+        evt = LegacyEvent()
+        req = request()
+        await plugin.on_llm_request(evt, req)
+        await plugin.on_llm_request(evt, req)
+        await plugin.on_llm_request(evt, request())
+        self.assertEqual(len(req.extra_user_content_parts), 1)
+        self.assertEqual(plugin.store.get("aiocqhttp", "10001").seen, 1)
+
+    async def test_legacy_request_without_extra_parts_uses_system_prompt(self):
+        plugin = self.plugin()
+        req = types.SimpleNamespace(
+            prompt="hello",
+            system_prompt="SYSTEM",
+            contexts=[{"role": "user", "content": "past"}],
+        )
+        evt = Event()
+        await plugin.on_llm_request(evt, req)
+        await plugin.on_llm_request(evt, req)
+        self.assertEqual(req.prompt, "hello")
+        self.assertEqual(req.contexts, [{"role": "user", "content": "past"}])
+        self.assertTrue(req.system_prompt.startswith("SYSTEM\n\n"))
+        self.assertEqual(req.system_prompt.count(main.PROFILE_MARKER), 1)
+        self.assertEqual(plugin.store.get("aiocqhttp", "10001").seen, 1)
+
+    async def test_text_part_without_mark_as_temp_falls_back_to_system_prompt(self):
+        class PlainTextPart:
+            def __init__(self, text):
+                self.text = text
+
+        plugin = self.plugin()
+        req = request()
+        with patch.object(main, "TextPart", PlainTextPart):
+            await plugin.on_llm_request(Event(), req)
+            status = await response(plugin.whostatus(Event()))
+        self.assertEqual(req.extra_user_content_parts, [])
+        self.assertIn(main.PROFILE_MARKER, req.system_prompt)
+        self.assertIn("系统提示词兼容", status)
+
+    async def test_legacy_file_storage_fallback_without_kv_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_tools = types.SimpleNamespace(get_data_dir=lambda name: Path(tmp) / name)
+            with (
+                patch.object(main, "StarTools", fake_tools),
+                patch.object(FakeStar, "get_kv_data", None),
+                patch.object(FakeStar, "put_kv_data", None),
+            ):
+                first = self.plugin()
+                self.assertFalse(first._use_kv_api)
+                await first.on_llm_request(Event(), request())
+                status = await response(first.whostatus(Event()))
+                await first.terminate()
+                self.assertIn("本地文件", status)
+                saved = Path(tmp) / main.PLUGIN_NAME / f"{main.KV_KEY}.json"
+                self.assertTrue(saved.is_file())
+
+                second = self.plugin()
+                await second.store.load()
+                self.assertEqual(second.store.get("aiocqhttp", "10001").nickname, "Real Name")
+                self.assertEqual(second.store.get("aiocqhttp", "10001").seen, 1)
+
+    async def test_kv_mode_migrates_existing_legacy_file_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_file = Path(tmp) / "plugin_data" / main.PLUGIN_NAME / f"{main.KV_KEY}.json"
+            legacy_file.parent.mkdir(parents=True, exist_ok=True)
+            legacy_file.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "users": {
+                            "aiocqhttp:10001": {
+                                "platform": "aiocqhttp",
+                                "user_id": "10001",
+                                "nickname": "Migrated",
+                                "nickname_source": "raw",
+                                "seen": 3,
+                                "groups": {"888": 100.0},
+                                "cards": {"888": "OldCard"},
+                            }
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            context = types.SimpleNamespace(kv={}, fail_read=False)
+            with patch.object(main, "get_astrbot_data_path", lambda: tmp):
+                plugin = self.plugin(context=context)
+                await plugin.store.load()
+            self.assertEqual(plugin.store.get("aiocqhttp", "10001").nickname, "Migrated")
+            self.assertEqual(context.kv[main.KV_KEY]["users"]["aiocqhttp:10001"]["seen"], 3)
+
+    async def test_corrupt_legacy_file_does_not_overwrite_kv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_file = Path(tmp) / "plugin_data" / main.PLUGIN_NAME / f"{main.KV_KEY}.json"
+            legacy_file.parent.mkdir(parents=True, exist_ok=True)
+            legacy_file.write_text("{corrupt", encoding="utf-8")
+            context = types.SimpleNamespace(kv={}, fail_read=False)
+            with patch.object(main, "get_astrbot_data_path", lambda: tmp):
+                plugin = self.plugin(context=context)
+                with self.assertRaises(ValueError):
+                    await plugin.store.load()
+            self.assertEqual(context.kv, {})
+            self.assertFalse(plugin.store.loaded)
 
 
 if __name__ == "__main__":

@@ -1,1 +1,1 @@
-# No additional dependencies. Python standard library and AstrBot >= 4.29.4 only.
+# No additional dependencies. Python >= 3.10 standard library and AstrBot >= 3.5.20 only.

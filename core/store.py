@@ -1,12 +1,16 @@
 """Versioned identity storage with ordered writes and bounded delayed saving."""
 
 import asyncio
+import json
 import math
+import os
+import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from astrbot.api import logger
@@ -22,6 +26,31 @@ SOURCE_RANK = {"fallback": 0, "raw": 1, "api": 1}
 
 def storage_key(platform: str, user_id: str) -> str:
     return f"{platform}:{user_id}" if platform else user_id
+
+
+def read_json_file(path: Path, default: Any = None) -> Any:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return default
+    return json.loads(raw)
+
+
+def write_json_file(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        with suppress(OSError):
+            tmp_path.unlink()
+        raise
 
 
 def _number(value: Any, default: float = 0.0) -> float:

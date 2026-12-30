@@ -4,21 +4,71 @@ import asyncio
 import time
 from collections import OrderedDict
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Any
 
 from astrbot.api import AstrBotConfig
+from astrbot.api import logger as astrbot_logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star
-from astrbot.core.agent.message import TextPart
+
+try:
+    from astrbot.api.star import StarTools
+except ImportError:  # Minimal stubs or AstrBot < 3.5.3
+    StarTools = None  # type: ignore[assignment,misc]
+
+try:
+    from astrbot.core.agent.message import TextPart
+except ImportError:  # AstrBot < 4.10.2
+    TextPart = None  # type: ignore[assignment,misc]
+
+try:
+    from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+except ImportError:
+    get_astrbot_data_path = None  # type: ignore[assignment]
 
 from .core.identity import Observation, extract_observation, fetch_member_info
 from .core.prompt import EMPTY_CARD, PROFILE_MARKER, UNKNOWN, build_profile_block
 from .core.settings import Settings
-from .core.store import KV_KEY, Member, UserMemoryStore
+from .core.store import (
+    KV_KEY,
+    Member,
+    UserMemoryStore,
+    decode,
+    read_json_file,
+    write_json_file,
+)
 
+PLUGIN_NAME = "astrbot_plugin_username_memory"
+PLUGIN_VERSION = "v1.0.2"
 COUNTED_FLAG = "user_memory.counted"
 API_ATTEMPT_LIMIT = 5000
+
+
+def _get_extra(event: Any, key: str, default: Any = None) -> Any:
+    getter = getattr(event, "get_extra", None)
+    if not callable(getter):
+        return default
+    try:
+        return getter(key, default)
+    except TypeError:  # AstrBot < 4.3.5 get_extra(key=None) takes only one argument
+        value = getter(key)
+        return default if value is None else value
+
+
+def _set_extra(event: Any, key: str, value: Any) -> None:
+    setter = getattr(event, "set_extra", None)
+    if callable(setter):
+        setter(key, value)
+
+
+def _supports_temp_parts(req: Any) -> bool:
+    return (
+        isinstance(getattr(req, "extra_user_content_parts", None), list)
+        and TextPart is not None
+        and callable(getattr(TextPart, "mark_as_temp", None))
+    )
 
 
 def already_injected(parts: list[Any]) -> bool:
@@ -29,13 +79,27 @@ def already_injected(parts: list[Any]) -> bool:
     return False
 
 
+def _request_already_injected(req: Any) -> bool:
+    parts = getattr(req, "extra_user_content_parts", None)
+    if isinstance(parts, list) and already_injected(parts):
+        return True
+    system_prompt = getattr(req, "system_prompt", None)
+    return isinstance(system_prompt, str) and PROFILE_MARKER in system_prompt
+
+
 class UserMemoryPlugin(Star):
     """Remember accounts, keep per-group names and enrich current LLM requests."""
 
-    def __init__(self, context: Context, config: AstrBotConfig) -> None:
+    def __init__(self, context: Context, config: AstrBotConfig | None = None) -> None:
         super().__init__(context)
-        self.config = config
-        self.settings = Settings.from_config(config)
+        if not hasattr(self, "logger"):
+            self.logger = astrbot_logger
+        self.config = config or {}
+        self.settings = Settings.from_config(self.config)
+        self._use_kv_api = callable(getattr(self, "get_kv_data", None)) and callable(
+            getattr(self, "put_kv_data", None)
+        )
+        self._data_dir: Path | None = None
         self.store = UserMemoryStore(
             self._kv_get,
             self._kv_put,
@@ -48,13 +112,63 @@ class UserMemoryPlugin(Star):
 
     async def initialize(self) -> None:
         """Defer database access until the first actual operation."""
-        self.logger.info("Nickname memory initialized; mode=%s", self.settings.record_mode)
+        self.logger.info(
+            "Nickname memory initialized; mode=%s storage=%s inject=%s",
+            self.settings.record_mode,
+            "kv" if self._use_kv_api else "file",
+            "temp_part"
+            if (TextPart is not None and callable(getattr(TextPart, "mark_as_temp", None)))
+            else "system_prompt",
+        )
+
+    def _legacy_file_path(self, key: str) -> Path | None:
+        if callable(get_astrbot_data_path):
+            try:
+                return Path(get_astrbot_data_path()) / "plugin_data" / PLUGIN_NAME / f"{key}.json"
+            except Exception:
+                return None
+        return None
+
+    def _storage_file_path(self, key: str) -> Path:
+        if self._data_dir is None:
+            data_dir: Path | None = None
+            if StarTools is not None and callable(getattr(StarTools, "get_data_dir", None)):
+                try:
+                    data_dir = Path(StarTools.get_data_dir(PLUGIN_NAME))
+                except Exception:
+                    data_dir = None
+            if data_dir is None and callable(get_astrbot_data_path):
+                try:
+                    data_dir = Path(get_astrbot_data_path()) / "plugin_data" / PLUGIN_NAME
+                except Exception:
+                    data_dir = None
+            if data_dir is None:
+                data_dir = Path(__file__).resolve().parent / "data"
+            self._data_dir = data_dir
+        return self._data_dir / f"{key}.json"
 
     async def _kv_get(self, key: str, default: Any) -> Any:
-        return await self.get_kv_data(key, default)
+        if self._use_kv_api:
+            value = await self.get_kv_data(key, default)
+            if value is None:
+                legacy_path = self._legacy_file_path(key)
+                if legacy_path is not None:
+                    migrated = await asyncio.to_thread(read_json_file, legacy_path, None)
+                    if migrated is not None:
+                        decode(migrated)
+                        await self.put_kv_data(key, migrated)
+                        self.logger.info(
+                            "Migrated user memory from local file to AstrBot KV store"
+                        )
+                        return migrated
+            return value
+        return await asyncio.to_thread(read_json_file, self._storage_file_path(key), default)
 
     async def _kv_put(self, key: str, value: Any) -> None:
-        await self.put_kv_data(key, value)
+        if self._use_kv_api:
+            await self.put_kv_data(key, value)
+            return
+        await asyncio.to_thread(write_json_file, self._storage_file_path(key), value)
 
     async def terminate(self) -> None:
         """Stop owned tasks and persist pending updates before unload."""
@@ -71,11 +185,12 @@ class UserMemoryPlugin(Star):
             raise
 
     def _allowed(self, event: AstrMessageEvent) -> bool:
-        return not self._stopping and self.settings.allows(event.unified_msg_origin)
+        origin = getattr(event, "unified_msg_origin", "") or ""
+        return not self._stopping and self.settings.allows(origin)
 
     @staticmethod
     def _is_command(event: AstrMessageEvent) -> bool:
-        return bool(event.get_extra("handlers_parsed_params", {}))
+        return bool(_get_extra(event, "handlers_parsed_params", {}))
 
     async def _remember(
         self,
@@ -121,16 +236,18 @@ class UserMemoryPlugin(Star):
         """Record the speaker once and attach one provider-only profile block."""
         if not self._allowed(event) or self._is_command(event):
             return
-        parts = getattr(req, "extra_user_content_parts", None)
-        if not isinstance(parts, list) or already_injected(parts):
+        use_temp_parts = _supports_temp_parts(req)
+        if not use_temp_parts and not hasattr(req, "system_prompt"):
+            return
+        if _request_already_injected(req):
             return
         observation = extract_observation(event)
         if observation is None:
             return
         try:
-            count = not bool(event.get_extra(COUNTED_FLAG, False))
+            count = not bool(_get_extra(event, COUNTED_FLAG, False))
             speaker = await self._remember(event, observation, count=count)
-            event.set_extra(COUNTED_FLAG, True)
+            _set_extra(event, COUNTED_FLAG, True)
             if not self.settings.inject_enabled:
                 return
             others = []
@@ -144,9 +261,17 @@ class UserMemoryPlugin(Star):
                 include_hint=self.settings.include_hint,
                 prefer_nickname=self.settings.prefer_nickname,
             )
-            parts.append(TextPart(text=block).mark_as_temp())
+            if use_temp_parts:
+                req.extra_user_content_parts.append(TextPart(text=block).mark_as_temp())
+            else:
+                existing = req.system_prompt or ""
+                req.system_prompt = f"{existing}\n\n{block}" if existing else block
             if self.settings.debug_log:
-                self.logger.info("Attached user profile; candidates=%d", len(others))
+                self.logger.info(
+                    "Attached user profile; candidates=%d via=%s",
+                    len(others),
+                    "temp_part" if use_temp_parts else "system_prompt",
+                )
         except Exception:
             self.logger.exception("User profile processing failed; leaving the request usable")
 
@@ -160,7 +285,12 @@ class UserMemoryPlugin(Star):
         observation = extract_observation(event)
         if observation is None or not observation.group_id:
             return
-        if observation.user_id == str(event.get_self_id() or ""):
+        get_self_id = getattr(event, "get_self_id", None)
+        try:
+            self_id = str(get_self_id() or "").strip() if callable(get_self_id) else ""
+        except Exception:
+            self_id = ""
+        if self_id and observation.user_id == self_id:
             return
         try:
             await self._remember(event, observation, count=False)
@@ -268,6 +398,16 @@ class UserMemoryPlugin(Star):
         yield event.plain_result(reply)
         event.stop_event()
 
+    def _injection_mode_label(self) -> str:
+        if TextPart is not None and callable(getattr(TextPart, "mark_as_temp", None)):
+            return "临时内容块"
+        return "系统提示词兼容"
+
+    def _storage_label(self) -> str:
+        if self._use_kv_api:
+            return f"KV ({KV_KEY})"
+        return f"本地文件 ({self._storage_file_path(KV_KEY)})"
+
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("whostatus", alias={"昵称状态"})
     async def whostatus(self, event: AstrMessageEvent) -> AsyncGenerator:
@@ -283,13 +423,16 @@ class UserMemoryPlugin(Star):
             )
             reply = "\n".join(
                 [
-                    "昵称记忆 · v1.0.1",
+                    f"昵称记忆 · {PLUGIN_VERSION}",
                     f"记录：{'开启' if self.settings.enabled else '关闭'} / {self.settings.record_mode}",
-                    f"注入：{'开启' if self.settings.inject_enabled else '关闭'} / {self.settings.inject_scope}",
+                    (
+                        f"注入：{'开启' if self.settings.inject_enabled else '关闭'}"
+                        f" / {self.settings.inject_scope}（{self._injection_mode_label()}）"
+                    ),
                     f"档案：{stats['users']} / {self.settings.max_users}；群：{stats['groups']}；本群：{here}",
                     f"待保存：{'是' if self.store.dirty else '否'}；保存间隔：{self.settings.save_interval_seconds:g} 秒",
                     f"最近写入错误：{self.store.last_error or '无'}",
-                    f"存储键：{KV_KEY}",
+                    f"存储：{self._storage_label()}",
                     f"会话白名单：{'开启' if self.settings.whitelist_enabled else '关闭'}",
                 ]
             )

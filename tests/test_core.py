@@ -5,6 +5,7 @@ import importlib
 import json
 import logging
 import sys
+import tempfile
 import types
 import unittest
 from copy import deepcopy
@@ -440,6 +441,28 @@ class PromptTests(unittest.TestCase):
         schema = json.loads((ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
         settings = Settings.from_config({key: value["default"] for key, value in schema.items()})
         self.assertEqual(settings, Settings())
+
+
+class FileStorageHelperTests(unittest.TestCase):
+    def test_missing_file_returns_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "missing.json"
+            self.assertIsNone(storage.read_json_file(path, None))
+
+    def test_atomic_write_round_trip_and_no_leftover_temp_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nested" / "username_memory.v1.json"
+            payload = {"version": 1, "users": {"aiocqhttp:1": {"nickname": "测试昵称"}}}
+            storage.write_json_file(path, payload)
+            self.assertEqual(storage.read_json_file(path, None), payload)
+            self.assertEqual([item.name for item in path.parent.iterdir()], [path.name])
+
+    def test_corrupted_json_raises_and_does_not_return_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "broken.json"
+            path.write_text("{broken json", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                storage.read_json_file(path, None)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
   "enabled": {"description": "启用自动记录与身份注入", "type": "bool", "default": true, "hint": "关闭后停止自动记录和注入。查询、删除与状态命令仍可使用。"},
   "record_mode": {"description": "记录范围", "type": "string", "default": "llm_only", "options": ["llm_only", "all_group"], "hint": "llm_only 只记触发模型请求的用户；all_group 额外记录普通群消息，指令和机器人自身消息除外。"},
   "max_users": {"description": "最多保存用户数", "type": "int", "default": 2000, "hint": "范围 10～100000。超过上限按最近出现时间淘汰，修改上限后重载生效。"},
-  "inject_enabled": {"description": "向本轮模型请求附加身份档案", "type": "bool", "default": true, "hint": "关闭后继续记录，但不附加档案。档案通过临时文本段加入用户消息，不修改系统提示词或历史。"},
+  "inject_enabled": {"description": "向本轮模型请求附加身份档案", "type": "bool", "default": true, "hint": "关闭后继续记录，但不附加档案。AstrBot 4.23.6+ 通过临时文本段加入用户消息，不修改系统提示词或历史；旧版本自动回退到本轮系统提示词，同样不写入历史。"},
   "inject_scope": {"description": "附加档案范围", "type": "string", "default": "speaker_and_group", "options": ["speaker_only", "speaker_and_group"]},
   "max_inject_members": {"description": "最多附带其他群成员数", "type": "int", "default": 8, "hint": "范围 0～50。只选择当前平台、当前群的成员，按本群活跃度选取。"},
   "include_hint": {"description": "附带身份识别规则", "type": "bool", "default": true},
